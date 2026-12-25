@@ -60,7 +60,7 @@
   </section>
 
   <section>
-    <h2>추천 살포 시간 (앞으로 5일)</h2>
+    <h2>추천 살포 시간 (예보가 있는 동안)</h2>
     <div id="best"></div>
   </section>
 
@@ -80,10 +80,11 @@
         <li>기온은 28℃ 이상 주의, 30℃ 이상 금지(약해), 5℃ 미만 주의, 0℃ 이하 금지로 봅니다.</li>
         <li>직전 2시간 안에 비가 왔거나 습도가 90% 이상이면 잘 안 마를 수 있어 주의입니다.</li>
         <li><b>약제 라벨의 사용 방법과 농업기술센터 안내가 항상 우선입니다.</b> 약마다 마르는 시간, 사용 온도, 수확 전 살포 제한일이 다릅니다.</li>
-        <li>예보는 지역 대표 지점 기준의 수치모델 값이라 골짜기 과수원과 다를 수 있습니다. 치기 직전에 <a href="https://www.weather.go.kr" target="_blank" rel="noopener">기상청 날씨누리</a> 레이더도 확인하세요.</li>
+        <li>예보는 기상청 단기예보(약 5km 격자)이며 3시간마다 갱신됩니다. 골짜기 과수원은 다를 수 있으니 치기 직전에 <a href="https://www.weather.go.kr" target="_blank" rel="noopener">기상청 날씨누리</a> 레이더도 확인하세요.</li>
       </ul>
     </details>
-    <p><a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, 살포 판단으로 가공함)</p>
+    <p>자료: 기상청 단기예보 (공공데이터포털), 살포 판단으로 가공함</p>
+    <p><a href="https://www.weather.go.kr" target="_blank" rel="noopener">🌦️ 기상청 날씨누리에서 레이더·예보 확인하기</a></p>
   </section>
 </main>
 
@@ -102,6 +103,7 @@ const store = {
 };
 let data = null;      // 시간별 예보 (h)
 let place = null;     // {name, lat, lon}
+let loadedHour = "";
 
 // 한국 시각 "YYYY-MM-DDTHH:00"
 const kstNow = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 13) + ":00";
@@ -113,7 +115,7 @@ function label(t) {
   return `${name}(${+day.slice(5, 7)}/${+day.slice(8)}) ${+t.slice(11, 13)}시`;
 }
 
-// Open-Meteo의 강수량·확률은 '직전 1시간' 값이라, i시~i+1시의 비는 i+1번 값이다.
+// 예보 파일의 강수량·확률은 '직전 1시간' 값이라, i시~i+1시의 비는 i+1번 값이다.
 const rainAt = (h, i) => h.precipitation[i + 1];
 const probAt = (h, i) => h.precipitation_probability[i + 1];
 
@@ -158,7 +160,7 @@ function judge(h, s, dur, dry) {
 const TITLES = { good: "✅ 살포해도 좋아요", warn: "⚠️ 주의해서 판단하세요", bad: "⛔ 이 시간은 피하세요", unknown: "❔ 판단할 수 없어요" };
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const settings = () => [+$("dur").value, +$("dry").value];
-const nowIndex = () => data.time.indexOf(kstNow());
+const nowIndex = () => data.time.findIndex(t => t >= kstNow());
 
 function renderVerdict() {
   const s = data.time.indexOf($("start").value);
@@ -194,7 +196,7 @@ function renderBest() {
     b.onclick = () => { $("start").value = data.time[s]; renderVerdict(); $("start").scrollIntoView({ behavior: "smooth", block: "center" }); };
     return b;
   });
-  $("best").replaceChildren(...(items.length ? items : [el("p", "앞으로 5일 안에는 조건에 맞는 시간이 없습니다.")]));
+  $("best").replaceChildren(...(items.length ? items : [el("p", "예보 기간 안에는 조건에 맞는 시간이 없습니다.")]));
 }
 
 function renderHours() {
@@ -223,32 +225,39 @@ function clearView(message) {
   ["start", "verdict", "best", "hours"].forEach(id => $(id).replaceChildren());
 }
 
+// 내 위치에서 가장 가까운 읍·면
+function nearest(p) {
+  const km = r => Math.hypot((r[1] - p.lat) * 111, (r[2] - p.lon) * 89);
+  const best = REGIONS.reduce((a, b) => km(a) <= km(b) ? a : b);
+  return { name: best[0], km: km(best) };
+}
+
 let requestNo = 0;
 async function load() {
   const mine = ++requestNo, target = place;
   data = null;
   clearView("예보를 불러오는 중…");
-  const url = "https://api.open-meteo.com/v1/forecast?" + new URLSearchParams({
-    latitude: target.lat, longitude: target.lon,
-    hourly: "temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,wind_speed_10m",
-    wind_speed_unit: "ms", timezone: "Asia/Seoul", forecast_days: 10, past_days: 1
-  });
-  let saved;
+  const near = target.mine ? nearest(target) : { name: target.name, km: 0 };
+  let saved, offline = false;
   try {
-    const res = await fetch(url);
+    const res = await fetch("forecast.json", { cache: "no-store" });
     if (!res.ok) throw new Error(res.status);
-    saved = { hourly: (await res.json()).hourly, at: kstNow(), lat: target.lat, lon: target.lon };
-    if (mine !== requestNo) return;
-    store.set("forecast", saved);
-    $("status").textContent = `${target.name} · ${label(saved.at)} 기준 예보`;
+    saved = await res.json();
+    store.set("kma", saved);
   } catch {
-    if (mine !== requestNo) return;
-    saved = store.get("forecast");
-    if (!saved || saved.lat !== target.lat || saved.lon !== target.lon)
-      return clearView("예보를 불러오지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.");
-    $("status").textContent = `⚠️ 인터넷 연결 실패 · ${target.name} ${label(saved.at)}에 저장한 예전 예보입니다.`;
+    saved = store.get("kma");
+    offline = true;
   }
-  data = saved.hourly;
+  if (mine !== requestNo) return;
+  if (!saved?.places?.[near.name]) return clearView("예보를 불러오지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.");
+  data = saved.places[near.name];
+  loadedHour = kstNow();
+  const age = (Date.parse(kstNow()) - Date.parse(saved.issued)) / 3600e3;
+  let text = `${target.mine ? "내 위치 → 가까운 " : ""}${near.name} · 기상청 ${label(saved.issued)} 발표`;
+  if (near.km > 20) text += ` · ⚠️ 내 위치와 약 ${near.km.toFixed(0)}km 떨어진 곳입니다`;
+  if (offline) text = "⚠️ 연결 실패, 저장해 둔 예보 · " + text;
+  else if (age > 7) text = "⚠️ 예보가 갱신되지 않고 있습니다 · " + text;
+  $("status").textContent = text;
   renderAll();
 }
 
@@ -286,7 +295,7 @@ if (!place || (!place.mine && !REGIONS.some(r => r[0] === place.name))) place = 
 fillRegions();
 load();
 // 화면을 다시 켰을 때 시각이 지났으면 새로 받기
-document.addEventListener("visibilitychange", () => { if (!document.hidden && store.get("forecast")?.at !== kstNow()) load(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && loadedHour !== kstNow()) load(); });
 </script>
 </body>
 </html>
