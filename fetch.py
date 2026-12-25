@@ -1,5 +1,5 @@
 """기상청 단기예보를 받아 site/forecast.json 을 만든다. 인증키는 환경변수 KMA_KEY."""
-import json, math, os, re, sys, time, urllib.parse, urllib.request
+import json, math, os, re, shutil, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 
 API = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst"
@@ -138,6 +138,7 @@ def main():
         print(f"{name} 격자 {grid}: {len(series)}시간")
 
     os.makedirs("site", exist_ok=True)
+    shutil.copy("og.png", "site/og.png")  # 링크 공유 썸네일
     result = {"issued": f"{date[:4]}-{date[4:6]}-{date[6:]}T{hour[:2]}:00", "places": places}
     with open("site/forecast.json", "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, separators=(",", ":"))
