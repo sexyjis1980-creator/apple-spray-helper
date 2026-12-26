@@ -189,10 +189,13 @@ function renderBest() {
   const [dur, dry] = settings();
   const from = nowIndex();
   const byDay = new Map();
+  const blocked = new Map();   // 추천이 하나도 없을 때 보여줄 이유별 횟수
+  const causes = [["약액이 얼", "기온이 0℃ 이하"], ["바람이 셉니다", "바람이 4m/s 초과"], ["약해 위험", "기온이 30℃ 이상"], ["마르기 전까지", "마르기 전에 비"]];
   for (let s = from + 1; s < from + 120 && s < data.time.length; s++) {
     const hour = +data.time[s].slice(11, 13);
     if (hour < 5 || hour + dur > 19) continue;         // 밝을 때만
     const r = judge(data, s, dur, dry);
+    if (r.level === "bad") causes.forEach(([key, name]) => { if (r.reasons.some(x => x.includes(key))) blocked.set(name, (blocked.get(name) || 0) + 1); });
     if (r.level !== "good" && r.level !== "warn") continue;
     // 좋음 우선, 그다음 이후 큰비가 적고 바람·비확률이 낮은 시간
     const score = (r.level === "good" ? 0 : 1000) + r.reasons.length * 100 + Math.min(r.later, 50) + r.maxProb + r.maxWind * 5;
@@ -207,7 +210,10 @@ function renderBest() {
     b.onclick = () => { $("start").value = data.time[s]; renderVerdict(); $("start").scrollIntoView({ behavior: "smooth", block: "center" }); };
     return b;
   });
-  $("best").replaceChildren(...(items.length ? items : [el("p", "예보 기간 안에는 조건에 맞는 시간이 없습니다.")]));
+  const why = [...blocked].sort((a, b) => b[1] - a[1]).map(([name]) => name).join(", ");
+  const none = [el("p", "예보 기간 안에는 조건에 맞는 시간이 없습니다.")];
+  if (why) none.push(el("p", `이유: ${why} (많은 순)`, "muted"));
+  $("best").replaceChildren(...(items.length ? items : none));
 }
 
 function renderHours() {
