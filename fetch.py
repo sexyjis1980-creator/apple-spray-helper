@@ -107,16 +107,33 @@ def main():
     block = re.search(r"const REGIONS = \[(.*?)\n\];", html, re.S).group(1)
     regions = [(n, float(a), float(b)) for n, a, b in re.findall(r'\["([^"]+)",([\d.]+),([\d.]+)\]', block)]
 
-    # 직전에 올린 예보에서 지난 몇 시간을 이어받는다 (잎이 젖었는지 판단용)
-    old = {}
+    # 직전에 올린 예보: 지난 몇 시간을 이어받고, 새로 못 받으면 그대로 다시 올린다
+    last = None
     url = os.environ.get("SITE_URL")
     if url:
         try:
             with urllib.request.urlopen(url.rstrip("/") + "/forecast.json", timeout=20) as res:
-                old = json.load(res)["places"]
+                last = json.load(res)
         except Exception:
             print("이전 예보 없음")
 
+    try:
+        result = build(key, regions, last["places"] if last else {})
+    except SystemExit as failed:
+        if not last:
+            raise
+        # 발표 시각(issued)은 그대로라, 오래되면 화면에 경고가 뜬다
+        print(f"::warning::{failed} 직전 예보를 그대로 두고 화면만 올립니다.")
+        result = last
+
+    os.makedirs("site", exist_ok=True)
+    shutil.copy("og.png", "site/og.png")  # 링크 공유 썸네일
+    with open("site/forecast.json", "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, separators=(",", ":"))
+
+
+def build(key, regions, old):
+    """지역별 새 예보를 받아 forecast.json 내용을 만든다. old 는 직전 예보의 지역별 값."""
     now = datetime.now(KST)
     date, hour = base_time(now)
     keep_from = (now - timedelta(hours=6)).strftime("%Y-%m-%dT%H:00")
@@ -137,11 +154,7 @@ def main():
         places[name] = to_arrays({**past, **series})
         print(f"{name} 격자 {grid}: {len(series)}시간")
 
-    os.makedirs("site", exist_ok=True)
-    shutil.copy("og.png", "site/og.png")  # 링크 공유 썸네일
-    result = {"issued": f"{date[:4]}-{date[4:6]}-{date[6:]}T{hour[:2]}:00", "places": places}
-    with open("site/forecast.json", "w", encoding="utf-8") as f:
-        json.dump(result, f, ensure_ascii=False, separators=(",", ":"))
+    return {"issued": f"{date[:4]}-{date[4:6]}-{date[6:]}T{hour[:2]}:00", "places": places}
 
 
 if __name__ == "__main__":
