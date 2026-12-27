@@ -60,6 +60,7 @@
       <div><label for="dur">살포에 걸리는 시간</label>
         <select id="dur"><option value="1">1시간</option><option value="2" selected>2시간</option><option value="3">3시간</option><option value="4">4시간</option></select></div>
     </div>
+    <p class="muted" style="margin:8px 0 0; word-break:keep-all">기본값 6시간은 보수적 가정치이며, 약제별 내우성(비에 씻기지 않는 정도)·기온·습도·수관 밀도에 따라 실제 건조 시간이 달라집니다.</p>
     <p id="status" class="muted" role="status"></p>
   </section>
 
@@ -68,6 +69,11 @@
     <label for="start">살포 시작 시각</label>
     <select id="start"></select>
     <div id="verdict" aria-live="polite"></div>
+    <ul class="muted" style="word-break:keep-all">
+      <li>기상청 단기예보(약 5km 격자, 3시간 갱신) 기반 <b>참고용</b>입니다. 골짜기 국지풍·안개·새벽 이슬·전날 남은 물기·SS기 송풍 조건·인접 작물/양봉/주거지 비산 위험은 반영하지 못합니다.</li>
+      <li>약제별 특성(내우성, 저온·고온 약해), 혼용 가부, 병해충 예찰, 수확 전 살포 제한일(PHI)은 다루지 않습니다. 반드시 제품 라벨·<a href="https://psis.rda.go.kr" target="_blank" rel="noopener">농약안전정보시스템</a>·<a href="https://www.nongsaro.go.kr" target="_blank" rel="noopener">농사로</a> 기준으로 최종 판단하세요.</li>
+      <li>휴면기 기계유제·석회유황합제처럼 생육기와 다른 약제는 이 판정과 별도로 판단해야 합니다.</li>
+    </ul>
   </section>
 
   <section>
@@ -90,6 +96,8 @@
         <li>바람은 살포 중 3m/s 초과 주의, 4m/s 초과 금지로 봅니다.</li>
         <li>기온은 28℃ 이상 주의, 30℃ 이상 금지(약해), 5℃ 미만 주의, 0℃ 이하 금지로 봅니다.</li>
         <li>직전 2시간 안에 비가 왔거나 습도가 90% 이상이면 잘 안 마를 수 있어 주의입니다.</li>
+        <li>추천 시간은 해가 떠 있는 동안 살포를 마칠 수 있는 시간에서 고릅니다. 일출·일몰은 계산값이라 골짜기는 더 일찍 어두워질 수 있으니 현장에서 확인하세요.</li>
+        <li>마른 뒤의 비는 추천 순위에 넣지 않고 참고로만 표시합니다.</li>
         <li><b>약제 라벨의 사용 방법과 농업기술센터 안내가 항상 우선입니다.</b> 약마다 마르는 시간, 사용 온도, 수확 전 살포 제한일이 다릅니다.</li>
         <li>예보는 기상청 단기예보(약 5km 격자)이며 3시간마다 갱신됩니다. 골짜기 과수원은 다를 수 있으니 치기 직전에 <a href="https://www.weather.go.kr" target="_blank" rel="noopener">기상청 날씨누리</a> 레이더도 확인하세요.</li>
       </ul>
@@ -134,7 +142,7 @@ function judge(h, s, dur, dry) {
   const end = s + dur + dry;
   const need = ["precipitation", "wind_speed_10m", "temperature_2m", "relative_humidity_2m"];
   for (let i = s; i < end; i++) {
-    if (rainAt(h, i) == null || need.some(k => h[k][i] == null)) return { level: "unknown", reasons: ["예보 범위를 벗어났습니다."] };
+    if (rainAt(h, i) == null || probAt(h, i) == null || need.some(k => h[k][i] == null)) return { level: "unknown", reasons: ["예보 범위를 벗어났습니다."] };
   }
   const bad = [], warn = [];
   let firstRain = -1, rainSum = 0, maxProb = 0, maxWind = 0, maxTemp = -99, minTemp = 99, maxHum = 0;
@@ -142,7 +150,7 @@ function judge(h, s, dur, dry) {
     const mm = rainAt(h, i);
     rainSum += mm;
     if (mm >= RAIN_MM && firstRain < 0) firstRain = i - s;
-    maxProb = Math.max(maxProb, probAt(h, i) ?? 0);
+    maxProb = Math.max(maxProb, probAt(h, i));
     if (i < s + dur) {
       maxWind = Math.max(maxWind, h.wind_speed_10m[i]);
       maxTemp = Math.max(maxTemp, h.temperature_2m[i]);
@@ -185,6 +193,19 @@ function renderVerdict() {
   $("verdict").replaceChildren(box);
 }
 
+// 그날의 일출·일몰(한국 시각, 소수 시). 위경도로 계산한 값이라 산에 가리는 것은 반영하지 않는다.
+function sunHours(day, lat, lon) {
+  const rad = Math.PI / 180;
+  const n = (Date.parse(day) - Date.parse(day.slice(0, 4) + "-01-01")) / 86400e3;
+  const g = 2 * Math.PI / 365 * n;
+  const eq = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+  const dec = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g)
+    - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+  const half = Math.acos(Math.cos(90.833 * rad) / (Math.cos(lat * rad) * Math.cos(dec)) - Math.tan(lat * rad) * Math.tan(dec)) / rad;
+  const kst = deg => (720 - 4 * (lon + deg) - eq + 540) / 60;
+  return { rise: kst(half), set: kst(-half) };
+}
+
 function renderBest() {
   const [dur, dry] = settings();
   const from = nowIndex();
@@ -193,12 +214,13 @@ function renderBest() {
   const causes = [["약액이 얼", "기온이 0℃ 이하"], ["바람이 셉니다", "바람이 4m/s 초과"], ["약해 위험", "기온이 30℃ 이상"], ["마르기 전까지", "마르기 전에 비"]];
   for (let s = from + 1; s < from + 120 && s < data.time.length; s++) {
     const hour = +data.time[s].slice(11, 13);
-    if (hour < 5 || hour + dur > 19) continue;         // 밝을 때만
+    const sun = sunHours(data.time[s].slice(0, 10), place.lat, place.lon);
+    if (hour < sun.rise || hour + dur > sun.set) continue;   // 해가 떠 있는 동안 뿌리고 마칠 수 있을 때만
     const r = judge(data, s, dur, dry);
     if (r.level === "bad") causes.forEach(([key, name]) => { if (r.reasons.some(x => x.includes(key))) blocked.set(name, (blocked.get(name) || 0) + 1); });
     if (r.level !== "good" && r.level !== "warn") continue;
-    // 좋음 우선, 그다음 이후 큰비가 적고 바람·비확률이 낮은 시간
-    const score = (r.level === "good" ? 0 : 1000) + r.reasons.length * 100 + Math.min(r.later, 50) + r.maxProb + r.maxWind * 5;
+    // 좋음 우선, 그다음 그 시간대의 비 확률·바람이 낮은 순. 마른 뒤의 비는 순위에 넣지 않고 참고로만 보여준다.
+    const score = (r.level === "good" ? 0 : 1000) + r.reasons.length * 100 + r.maxProb + r.maxWind * 5;
     const day = data.time[s].slice(0, 10);
     if (!byDay.has(day) || score < byDay.get(day).score) byDay.set(day, { s, r, score });
   }
@@ -207,6 +229,7 @@ function renderBest() {
     b.type = "button";
     b.append(el("b", `${r.level === "good" ? "✅" : "⚠️"} ${label(data.time[s])} 시작`));
     b.append(el("div", r.level === "good" ? "비·바람·기온 모두 괜찮음" : r.reasons.join(" / "), "muted"));
+    if (r.later >= RAIN_MM) b.append(el("div", `📌 참고: 마른 뒤 48시간 안에 비 예보 (${r.later.toFixed(1)}mm)`, "muted"));
     b.onclick = () => { $("start").value = data.time[s]; renderVerdict(); $("start").scrollIntoView({ behavior: "smooth", block: "center" }); };
     return b;
   });
