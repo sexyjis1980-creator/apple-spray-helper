@@ -64,6 +64,8 @@
     <p id="status" class="muted" role="status"></p>
   </section>
 
+  <section id="disease" class="warn" hidden></section>
+
   <section>
     <h2>이때 치면 괜찮을까?</h2>
     <label for="start">살포 시작 시각</label>
@@ -254,18 +256,60 @@ function renderHours() {
   $("hours").replaceChildren(...rows);
 }
 
+// 탄저병 알림. 근거는 농촌진흥청 안내(25~30℃, 잦은 비 / 비 오기 전 보호살균제, 비 온 뒤 다른 치료살균제).
+// '기온 25℃ 이상인 날에 비 5mm 이상'이라는 숫자는 공식 기준이 아니라 이 도구가 정한 값이다.
+const RISK_TEMP = 25, RISK_RAIN = 5;
+function anthracnose(h, from) {
+  const rain = h.precipitation_raw || h.precipitation;
+  const days = new Map();
+  h.time.forEach((t, i) => {
+    const day = t.slice(0, 10);
+    const d = days.get(day) || { day, total: 0, temp: -99, wet: [] };
+    d.total += rain[i] ?? 0;
+    d.temp = Math.max(d.temp, h.temperature_2m[i] ?? -99);
+    if (rain[i] >= RAIN_MM) d.wet.push(i);
+    days.set(day, d);
+  });
+  const risky = [...days.values()].filter(d => d.total >= RISK_RAIN && d.temp >= RISK_TEMP);
+  const wet = risky.flatMap(d => d.wet);
+  const raining = wet.some(i => i === from || i === from - 1);
+  const next = raining ? null : risky.find(d => d.wet.some(i => i > from));
+  // 최근 48시간 안에 그친 비. 앞으로 12시간 안에 또 오면 '그친 뒤'로 보지 않는다.
+  const passed = !raining && wet.some(i => i < from - 1 && i >= from - 48) && !rain.slice(from, from + 12).some(mm => mm >= RAIN_MM);
+  return { raining, next, passed };
+}
+
+function renderDisease() {
+  const r = anthracnose(data, nowIndex());
+  const lines = [];
+  if (r.raining) lines.push("따뜻한 날 비가 오는 중입니다. 그친 뒤, 앞서 쓴 약과 다른 치료용 살균제를 검토하세요.");
+  if (r.passed) lines.push("따뜻한 날 비가 지나갔습니다(예보 기준). 앞서 쓴 약과 다른 치료용 살균제를 검토하세요.");
+  if (r.next) lines.push(`${label(r.next.day + "T00:00").replace(/ \d+시$/, "")}에 비 예보(약 ${r.next.total.toFixed(0)}mm), 최고 ${r.next.temp.toFixed(0)}℃입니다. 비 오기 전에 보호용 살균제를 검토하세요.`);
+  const box = $("disease");
+  box.hidden = !lines.length;
+  if (!lines.length) return box.replaceChildren();
+  const ul = el("ul");
+  lines.forEach(x => ul.append(el("li", x)));
+  const link = el("a", "등록 약제 확인 (농약안전정보시스템)");
+  link.href = "https://psis.rda.go.kr"; link.target = "_blank"; link.rel = "noopener";
+  const note = el("p", `농촌진흥청 안내를 바탕으로 했습니다. '${RISK_TEMP}℃ 이상인 날 비 ${RISK_RAIN}mm 이상'은 이 도구가 정한 값이며 감염을 예측하는 것은 아닙니다. `, "muted");
+  note.append(link);
+  box.replaceChildren(el("h2", "🍂 탄저병 주의"), ul, note);
+}
+
 function renderAll() {
   const from = nowIndex();
   if (from < 0) { data = null; return clearView("저장된 예보가 너무 오래되었습니다. 인터넷에 연결해 새로고침해 주세요."); }
   const keep = $("start").value;
   $("start").replaceChildren(...data.time.slice(from, from + 120).map(t => new Option(label(t), t)));
   $("start").value = [...$("start").options].some(o => o.value === keep) ? keep : data.time[from + 1];
-  renderVerdict(); renderBest(); renderHours();
+  renderVerdict(); renderBest(); renderHours(); renderDisease();
 }
 
 function clearView(message) {
   $("status").textContent = message;
-  ["start", "verdict", "best", "hours"].forEach(id => $(id).replaceChildren());
+  ["start", "verdict", "best", "hours", "disease"].forEach(id => $(id).replaceChildren());
+  $("disease").hidden = true;
 }
 
 // 내 위치에서 가장 가까운 읍·면

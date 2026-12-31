@@ -69,6 +69,8 @@ def to_arrays(series):
     out = {"time": times}
     for f in FIELDS:
         values = [series[t][f] for t in times]
+        if f == "precipitation":
+            out["precipitation_raw"] = values  # 병 알림의 비 합계와 다음 회차 이어받기용
         if f.startswith("precipitation"):
             values = [max(values[max(i - 1, 0)], v) for i, v in enumerate(values)]
         out[f] = values
@@ -136,7 +138,7 @@ def build(key, regions, old):
     """지역별 새 예보를 받아 forecast.json 내용을 만든다. old 는 직전 예보의 지역별 값."""
     now = datetime.now(KST)
     date, hour = base_time(now)
-    keep_from = (now - timedelta(hours=6)).strftime("%Y-%m-%dT%H:00")
+    keep_from = (now - timedelta(hours=48)).strftime("%Y-%m-%dT%H:00")
     cache, places = {}, {}
     for name, lat, lon in regions:
         grid = to_grid(lat, lon)
@@ -151,6 +153,8 @@ def build(key, regions, old):
             for i, t in enumerate(prev["time"]):
                 if keep_from <= t < min(series):
                     past[t] = {f: prev[f][i] for f in FIELDS}
+                    # 늘려 잡기 전 값을 이어받아야 회차마다 비가 번지지 않는다
+                    past[t]["precipitation"] = prev.get("precipitation_raw", prev["precipitation"])[i]
         places[name] = to_arrays({**past, **series})
         print(f"{name} 격자 {grid}: {len(series)}시간")
 
